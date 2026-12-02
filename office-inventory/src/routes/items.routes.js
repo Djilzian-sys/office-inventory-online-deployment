@@ -42,22 +42,31 @@ router.post("/", allowRoles("super_admin","admin","staff"), async (req,res,next)
   finally { client.release(); }
 });
 router.patch("/:id", allowRoles("super_admin","admin"), async (req,res,next) => {
+  const client=await pool.connect();
   try {
-    const {name,category_id,condition,location,description,damaged_quantity}=req.body;
-    if(damaged_quantity!==undefined&&(!Number.isInteger(Number(damaged_quantity))||Number(damaged_quantity)<0)) return res.status(400).json({error:"Jumlah barang rusak harus berupa bilangan bulat nonnegatif"});
-    const r=await pool.query(
-      `UPDATE items SET name=COALESCE($1,name),category_id=COALESCE($2,category_id),
-       condition=COALESCE($3,condition),location=COALESCE($4,location),description=COALESCE($5,description),damaged_quantity=COALESCE($6,damaged_quantity)
-       WHERE id=$7 AND is_active=true AND COALESCE($6,damaged_quantity)<=quantity RETURNING *`,
-      [name||null,category_id||null,condition||null,location??null,description??null,damaged_quantity??null,req.params.id]);
-    if(!r.rowCount){
-      const existing=await pool.query("SELECT quantity FROM items WHERE id=$1 AND is_active=true",[req.params.id]);
-      if(existing.rowCount&&damaged_quantity!==undefined&&Number(damaged_quantity)>existing.rows[0].quantity) return res.status(400).json({error:"Jumlah barang rusak tidak boleh melebihi stok"});
-      return res.status(404).json({error:"Barang tidak ditemukan"});
-    }
+    await client.query("BEGIN");
+    const existing=await client.query("SELECT * FROM items WHERE id=$1 AND is_active=true FOR UPDATE",[req.params.id]);
+    if(!existing.rowCount){await client.query("ROLLBACK");return res.status(404).json({error:"Barang tidak ditemukan"});}
+    const current=existing.rows[0];
+    const name=req.body.name===undefined?current.name:String(req.body.name).trim();
+    const categoryId=req.body.category_id===undefined?current.category_id:req.body.category_id;
+    const quantity=req.body.quantity===undefined?current.quantity:Number(req.body.quantity);
+    const damagedQuantity=req.body.damaged_quantity===undefined?current.damaged_quantity:Number(req.body.damaged_quantity);
+    if(!name||!Number.isInteger(quantity)||quantity<0||!Number.isInteger(damagedQuantity)||damagedQuantity<0||damagedQuantity>quantity){await client.query("ROLLBACK");return res.status(400).json({error:"Nama, stok, dan jumlah barang rusak harus valid; jumlah rusak tidak boleh melebihi stok"});}
+    const updated=await client.query(
+      `UPDATE items SET name=$1,category_id=$2,condition=$3,location=$4,description=$5,quantity=$6,damaged_quantity=$7,updated_at=NOW()
+       WHERE id=$8 AND is_active=true RETURNING *`,
+      [name,categoryId,req.body.condition??current.condition,req.body.location??current.location,req.body.description??current.description,quantity,damagedQuantity,req.params.id]);
+    const difference=quantity-current.quantity;
+    if(difference!==0)await client.query(
+      "INSERT INTO transactions(item_id,user_id,type,quantity,notes) VALUES($1,$2,$3,$4,$5)",
+      [current.id,req.session.user.id,difference>0?"IN":"OUT",Math.abs(difference),"Penyesuaian stok melalui edit data barang"]);
+    await logActivity(client,req.session.user.id,"item.updated",{item_id:current.id,stock_adjustment:difference});
+    await client.query("COMMIT");
     scheduleSheetsSync();
-    res.json(r.rows[0]);
-  } catch(e){next(e);}
+    res.json(updated.rows[0]);
+  } catch(e){await client.query("ROLLBACK");next(e);}
+  finally{client.release();}
 });
 router.delete("/:id", allowRoles("super_admin","admin"), async (req,res,next) => {
   try {
