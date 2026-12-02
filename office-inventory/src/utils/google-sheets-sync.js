@@ -32,8 +32,9 @@ function quoteTab(tab){return `'${String(tab).replace(/'/g,"''")}'`;}
 function columnName(index){let s="";for(let n=index+1;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
 function normalize(value){return String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase().replace(/\s+/g," ");}
 
-async function syncTab(tab,rows,aliases,requiredFields){
-  if(!tab)throw new Error("Nama tab Google Sheets belum dikonfigurasi");
+async function syncTab(tab,rows,aliases,requiredFields,tabVariable){
+  tab=String(tab||"").trim();
+  if(!tab)throw new Error(`Nama tab Google Sheets belum dikonfigurasi; isi ${tabVariable} di Environment Variables Vercel`);
   const quoted=quoteTab(tab);
   const result=await sheetsRequest(`/values/${encodeURIComponent(`${quoted}!A1:Z1`)}`);
   const headers=result.values?.[0]||[];
@@ -81,7 +82,8 @@ async function syncNow(){
     "BARANG STUDIO":["Logistik Studio","Barang Studio"]
   };
   const categoryNames=new Map(categories.rows.map(row=>[normalize(row.name),row.name]));
-  const tabs=(process.env.GOOGLE_SHEETS_ITEMS_TABS||"LOGISTIK PRODUKSI,LOGISTIK HOSPITALITY,BARANG STUDIO").split(",").map(tab=>tab.trim()).filter(Boolean);
+  const configuredTabs=(process.env.GOOGLE_SHEETS_ITEMS_TABS||"").split(",").map(tab=>tab.trim()).filter(Boolean);
+  const tabs=configuredTabs.length?configuredTabs:["LOGISTIK PRODUKSI","LOGISTIK HOSPITALITY","BARANG STUDIO"];
   for(const tab of tabs){
     const requested=mappings[tab];
     const names=(Array.isArray(requested)?requested:[requested||tab]).map(normalize);
@@ -92,9 +94,10 @@ async function syncNow(){
       incoming_item_name:item.total_in>0?item.name:"",
       outgoing_item_name:item.total_out>0?item.name:""
     }));
-    await syncTab(tab,rows,itemAliases,["name"]);
+    await syncTab(tab,rows,itemAliases,["name"],"GOOGLE_SHEETS_ITEMS_TABS");
   }
-  if(process.env.GOOGLE_SHEETS_CATEGORIES_TAB)await syncTab(process.env.GOOGLE_SHEETS_CATEGORIES_TAB,categories.rows,categoryAliases,["name"]);
+  const categoriesTab=(process.env.GOOGLE_SHEETS_CATEGORIES_TAB||"").trim();
+  if(categoriesTab)await syncTab(categoriesTab,categories.rows,categoryAliases,["name"],"GOOGLE_SHEETS_CATEGORIES_TAB");
   console.info(`Google Sheets tersinkron: ${tabs.join(", ")} (${items.rows.length} barang aktif)`);
 }
 async function runSync(){
