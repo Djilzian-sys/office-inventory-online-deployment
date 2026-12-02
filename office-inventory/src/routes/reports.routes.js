@@ -73,7 +73,7 @@ router.post("/import/items.xlsx",allowRoles("super_admin","admin","staff"),requi
     }
     await logActivity(client,req.session.user.id,"items.imported",{count:parsed.length});
     await client.query("COMMIT");
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.json({imported:parsed.length,message:`${parsed.length} barang berhasil diimpor`});
   }catch(e){await client.query("ROLLBACK");next(e);}
   finally{client.release();}

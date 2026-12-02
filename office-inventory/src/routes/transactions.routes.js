@@ -34,7 +34,7 @@ router.post("/", allowRoles("super_admin","admin","staff"), async (req,res,next)
       [itemId,req.session.user.id,type,qty,req.body.recipient||null,req.body.purpose||null,req.body.notes||null]);
     await logActivity(client,req.session.user.id,type==="IN"?"stock.in":"stock.out",{item_id:itemId,quantity:qty,transaction_id:t.rows[0].id});
     await client.query("COMMIT");
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.status(201).json({transaction:t.rows[0],new_quantity:current+delta});
   }catch(e){await client.query("ROLLBACK");next(e);}
   finally{client.release();}
@@ -58,7 +58,7 @@ router.patch("/:id",allowRoles("super_admin","admin"),async(req,res,next)=>{
       [type,quantity,req.body.recipient??old.recipient,req.body.purpose??old.purpose,req.body.notes??old.notes,old.id]);
     await logActivity(client,req.session.user.id,"transaction.updated",{transaction_id:old.id,item_id:old.item_id,old_type:old.type,old_quantity:old.quantity,type,quantity});
     await client.query("COMMIT");
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.json({transaction:updated.rows[0],new_quantity:nextStock});
   }catch(e){await client.query("ROLLBACK");next(e);}
   finally{client.release();}
@@ -78,7 +78,7 @@ router.delete("/:id",allowRoles("super_admin","admin"),async(req,res,next)=>{
     await client.query("DELETE FROM transactions WHERE id=$1",[transaction.id]);
     await logActivity(client,req.session.user.id,"transaction.deleted",{transaction_id:transaction.id,item_id:transaction.item_id,type:transaction.type,quantity:transaction.quantity});
     await client.query("COMMIT");
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.json({message:"Catatan transaksi dihapus",new_quantity:nextStock});
   }catch(e){await client.query("ROLLBACK");next(e);}
   finally{client.release();}

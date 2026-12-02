@@ -36,7 +36,7 @@ router.post("/", allowRoles("super_admin","admin","staff"), async (req,res,next)
     }
     await logActivity(client,req.session.user.id,"item.created",{item_id:r.rows[0].id,item_code:code});
     await client.query("COMMIT");
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.status(201).json(r.rows[0]);
   } catch(e) { await client.query("ROLLBACK"); next(e); }
   finally { client.release(); }
@@ -63,7 +63,7 @@ router.patch("/:id", allowRoles("super_admin","admin"), async (req,res,next) => 
       [current.id,req.session.user.id,difference>0?"IN":"OUT",Math.abs(difference),"Penyesuaian stok melalui edit data barang"]);
     await logActivity(client,req.session.user.id,"item.updated",{item_id:current.id,stock_adjustment:difference});
     await client.query("COMMIT");
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.json(updated.rows[0]);
   } catch(e){await client.query("ROLLBACK");next(e);}
   finally{client.release();}
@@ -72,7 +72,7 @@ router.delete("/:id", allowRoles("super_admin","admin"), async (req,res,next) =>
   try {
     const r=await pool.query("UPDATE items SET is_active=false WHERE id=$1 RETURNING id",[req.params.id]);
     if(!r.rowCount) return res.status(404).json({error:"Barang tidak ditemukan"});
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.json({message:"Barang dinonaktifkan"});
   } catch(e){next(e);}
 });

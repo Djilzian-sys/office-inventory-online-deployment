@@ -53,4 +53,4 @@ app.use((err, req, res, next) => {
 
 const port = Number(process.env.PORT || 3000);
 app.listen(port, () => console.log(`Office Inventory berjalan di http://localhost:${port}`));
-scheduleSheetsSync();
+if (!process.env.VERCEL) scheduleSheetsSync();

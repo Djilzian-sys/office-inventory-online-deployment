@@ -23,7 +23,7 @@ router.post("/", allowRoles("super_admin","admin"), async (req,res,next) => {
     const r = await client.query("INSERT INTO categories(name, description, parent_id) VALUES($1,$2,$3) RETURNING *",[name,description,parentId]);
     await logActivity(client, req.session.user.id, "category.created", {category_id:r.rows[0].id,name});
     await client.query("COMMIT");
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.status(201).json(r.rows[0]);
   } catch(e) { await client.query("ROLLBACK"); next(e); }
   finally { client.release(); }
@@ -34,7 +34,7 @@ router.patch("/:id", allowRoles("super_admin","admin"), async (req,res,next) => 
     const r = await pool.query("UPDATE categories SET name=COALESCE($1,name), description=COALESCE($2,description), parent_id=CASE WHEN $3 THEN $4 ELSE parent_id END WHERE id=$5 AND is_active=true RETURNING *",
       [req.body.name?.trim() || null, req.body.description ?? null, hasParentId, req.body.parent_id || null, req.params.id]);
     if (!r.rowCount) return res.status(404).json({error:"Kategori tidak ditemukan"});
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.json(r.rows[0]);
   } catch(e) { next(e); }
 });
@@ -42,7 +42,7 @@ router.delete("/:id", allowRoles("super_admin"), async (req,res,next) => {
   try {
     const r = await pool.query("UPDATE categories SET is_active=false WHERE id=$1 RETURNING id",[req.params.id]);
     if (!r.rowCount) return res.status(404).json({error:"Kategori tidak ditemukan"});
-    scheduleSheetsSync();
+    await scheduleSheetsSync();
     res.json({message:"Kategori dinonaktifkan"});
   } catch(e) { next(e); }
 });

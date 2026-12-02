@@ -2,7 +2,7 @@ const crypto=require("crypto");
 const pool=require("../config/database");
 
 const spreadsheetId=process.env.GOOGLE_SHEETS_SPREADSHEET_ID||"1zIAUnSiX5f3L9F64kPa5q5GcXQqJ9UxzKM-M3EuZG7g";
-let cachedToken=null,tokenExpiresAt=0,syncTimer=null,syncRunning=false,syncPending=false;
+let cachedToken=null,tokenExpiresAt=0,syncRunning=false,syncPending=false,missingCredentialsWarned=false;
 
 function configured(){return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL&&process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY);}
 function base64url(value){return Buffer.from(value).toString("base64url");}
@@ -90,22 +90,33 @@ async function syncNow(){
     await syncTab(tab,rows,itemAliases,["name"]);
   }
   if(process.env.GOOGLE_SHEETS_CATEGORIES_TAB)await syncTab(process.env.GOOGLE_SHEETS_CATEGORIES_TAB,categories.rows,categoryAliases,["name"]);
+  console.info(`Google Sheets tersinkron: ${tabs.join(", ")} (${items.rows.length} barang aktif)`);
 }
 async function runSync(){
   if(syncRunning){syncPending=true;return;}
   syncRunning=true;
   try{
     let attempt=0;
-    do{
+    while(true){
       syncPending=false;
-      try{await syncNow();attempt=0;}
-      catch(error){attempt++;console.error(`Sinkronisasi Google Sheets gagal (percobaan ${attempt}):`,error.message);if(attempt<3)await new Promise(resolve=>setTimeout(resolve,attempt*2000));}
-    }while(syncPending&&attempt<3);
+      try{
+        await syncNow();
+        attempt=0;
+        if(!syncPending)break;
+      }catch(error){
+        attempt++;
+        console.error(`Sinkronisasi Google Sheets gagal (percobaan ${attempt}/3):`,error.message);
+        if(attempt>=3)break;
+        await new Promise(resolve=>setTimeout(resolve,attempt*2000));
+      }
+    }
   }finally{syncRunning=false;}
 }
-function scheduleSheetsSync(){
-  if(!configured())return;
-  clearTimeout(syncTimer);
-  syncTimer=setTimeout(()=>{runSync().catch(error=>console.error("Sinkronisasi Google Sheets gagal:",error.message));},500);
+async function scheduleSheetsSync(){
+  if(!configured()){
+    if(!missingCredentialsWarned){console.warn("Sinkronisasi Google Sheets nonaktif: atur GOOGLE_SERVICE_ACCOUNT_EMAIL dan GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY pada environment server");missingCredentialsWarned=true;}
+    return;
+  }
+  await runSync();
 }
 module.exports={scheduleSheetsSync};
