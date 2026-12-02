@@ -72,7 +72,7 @@ async function syncNow(){
       WHERE i.is_active=true ORDER BY i.name`),
     pool.query(`SELECT c.name,c.description,p.name AS parent_name FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.is_active=true ORDER BY c.name`)
   ]);
-  const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
+  const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["barang masuk","incoming_item_name"],["barang keluar","outgoing_item_name"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
   const categoryAliases=new Map([["nama kategori","name"],["kategori barang","name"],["kategori","name"],["nama","name"],["deskripsi","description"],["keterangan","description"],["kategori induk","parent_name"],["induk","parent_name"]]);
   const mappings=process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP?JSON.parse(process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP):{
     "LOGISTIK PRODUKSI":["Logistik Produksi"],
@@ -86,7 +86,11 @@ async function syncNow(){
     const names=(Array.isArray(requested)?requested:[requested||tab]).map(normalize);
     const matches=[...categoryNames.entries()].filter(([normalized])=>names.includes(normalized)).map(([,name])=>name);
     if(!matches.length)throw new Error(`Tab ${tab}: kategori terkait tidak ditemukan; atur GOOGLE_SHEETS_TAB_CATEGORY_MAP`);
-    const rows=items.rows.filter(item=>matches.includes(item.category));
+    const rows=items.rows.filter(item=>matches.includes(item.category)).map(item=>({
+      ...item,
+      incoming_item_name:item.total_in>0?item.name:"",
+      outgoing_item_name:item.total_out>0?item.name:""
+    }));
     await syncTab(tab,rows,itemAliases,["name"]);
   }
   if(process.env.GOOGLE_SHEETS_CATEGORIES_TAB)await syncTab(process.env.GOOGLE_SHEETS_CATEGORIES_TAB,categories.rows,categoryAliases,["name"]);
