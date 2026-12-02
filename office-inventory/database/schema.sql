@@ -19,10 +19,13 @@ CREATE TABLE IF NOT EXISTS items (
 ALTER TABLE items ADD COLUMN IF NOT EXISTS damaged_quantity INTEGER NOT NULL DEFAULT 0 CHECK(damaged_quantity>=0);
 CREATE TABLE IF NOT EXISTS transactions (
   id BIGSERIAL PRIMARY KEY, item_id BIGINT NOT NULL REFERENCES items(id),
-  user_id BIGINT NOT NULL REFERENCES users(id), type VARCHAR(3) NOT NULL CHECK(type IN ('IN','OUT')),
+  user_id BIGINT NOT NULL REFERENCES users(id), type VARCHAR(6) NOT NULL CHECK(type IN ('IN','OUT','RETURN')),
   quantity INTEGER NOT NULL CHECK(quantity>0), recipient VARCHAR(160), purpose VARCHAR(200),
   notes TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE transactions ALTER COLUMN type TYPE VARCHAR(6);
+ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
+ALTER TABLE transactions ADD CONSTRAINT transactions_type_check CHECK(type IN ('IN','OUT','RETURN'));
 CREATE TABLE IF NOT EXISTS activity_logs (
   id BIGSERIAL PRIMARY KEY, user_id BIGINT REFERENCES users(id), action VARCHAR(100) NOT NULL,
   details JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

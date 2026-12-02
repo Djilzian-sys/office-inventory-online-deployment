@@ -11,7 +11,8 @@ router.get("/", async (req,res,next) => {
     const q = `%${String(req.query.q || "").trim()}%`;
     const categoryId = req.query.category_id || null;
     const r = await pool.query(
-      `SELECT i.*, c.name AS category_name FROM items i JOIN categories c ON c.id=i.category_id
+      `SELECT i.*, c.name AS category_name,COALESCE(returned.total,0)::int AS returned_quantity FROM items i JOIN categories c ON c.id=i.category_id
+       LEFT JOIN (SELECT item_id,SUM(quantity) AS total FROM transactions WHERE type='RETURN' GROUP BY item_id) returned ON returned.item_id=i.id
        WHERE i.is_active=true AND (i.name ILIKE $1 OR i.item_code ILIKE $1) AND ($2::int IS NULL OR i.category_id=$2)
        ORDER BY i.created_at DESC LIMIT 500`, [q,categoryId]);
     res.json(r.rows);

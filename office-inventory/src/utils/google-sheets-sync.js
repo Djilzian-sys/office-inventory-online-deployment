@@ -37,8 +37,15 @@ async function syncTab(tab,rows,aliases,requiredFields,tabVariable){
   if(!tab)throw new Error(`Nama tab Google Sheets belum dikonfigurasi; isi ${tabVariable} di Environment Variables Vercel`);
   const quoted=quoteTab(tab);
   const result=await sheetsRequest(`/values/${encodeURIComponent(`${quoted}!A1:Z1`)}`);
-  const headers=result.values?.[0]||[];
+  let headers=result.values?.[0]||[];
   if(!headers.length)throw new Error(`Tab ${tab}: header baris pertama tidak ditemukan`);
+  if(aliases.get("jumlah barang kembali")==="total_returned"&&!headers.some(header=>normalize(header)==="jumlah barang kembali")){
+    const index=headers.length,column=columnName(index);
+    const existing=await sheetsRequest(`/values/${encodeURIComponent(`${quoted}!${column}2:${column}10000`)}`);
+    if((existing.values||[]).some(row=>row.some(value=>String(value??"").trim())))throw new Error(`Tab ${tab}: kolom ${column} sudah berisi data; tambahkan header "Jumlah Barang Kembali" di ${column}1 agar tidak tertimpa`);
+    await sheetsRequest(`/values/${encodeURIComponent(`${quoted}!${column}1`)}?valueInputOption=RAW`,{method:"PUT",body:JSON.stringify({values:[["Jumlah Barang Kembali"]]})});
+    headers=[...headers,"Jumlah Barang Kembali"];
+  }
   const columns=[];
   headers.forEach((header,index)=>{
     const normalized=normalize(header);
@@ -66,15 +73,15 @@ async function syncTab(tab,rows,aliases,requiredFields,tabVariable){
 async function syncNow(){
   const [items,categories]=await Promise.all([
     pool.query(`SELECT i.item_code,i.name,c.name AS category,i.quantity,i.damaged_quantity,i.condition,i.location,i.description,
-        COALESCE(t.total_in,0)::int AS total_in,COALESCE(t.total_out,0)::int AS total_out,
+        COALESCE(t.total_in,0)::int AS total_in,COALESCE(t.total_out,0)::int AS total_out,COALESCE(t.total_returned,0)::int AS total_returned,
         COALESCE(concat_ws(' / ',NULLIF(latest.recipient,''),NULLIF(latest.purpose,'')),'') AS recipient_purpose
       FROM items i JOIN categories c ON c.id=i.category_id
-      LEFT JOIN (SELECT item_id,SUM(quantity) FILTER (WHERE type='IN') AS total_in,SUM(quantity) FILTER (WHERE type='OUT') AS total_out FROM transactions GROUP BY item_id) t ON t.item_id=i.id
+      LEFT JOIN (SELECT item_id,SUM(quantity) FILTER (WHERE type='IN') AS total_in,SUM(quantity) FILTER (WHERE type='OUT') AS total_out,SUM(quantity) FILTER (WHERE type='RETURN') AS total_returned FROM transactions GROUP BY item_id) t ON t.item_id=i.id
       LEFT JOIN (SELECT DISTINCT ON(item_id) item_id,recipient,purpose FROM transactions ORDER BY item_id,created_at DESC,id DESC) latest ON latest.item_id=i.id
       WHERE i.is_active=true ORDER BY i.name`),
     pool.query(`SELECT c.name,c.description,p.name AS parent_name FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.is_active=true ORDER BY c.name`)
   ]);
-  const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["barang masuk","incoming_item_name"],["jumlah barang masuk","total_in"],["barang keluar","outgoing_item_name"],["jumlah barang keluar","total_out"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
+  const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["barang masuk","incoming_item_name"],["jumlah barang masuk","total_in"],["barang keluar","outgoing_item_name"],["jumlah barang keluar","total_out"],["jumlah barang kembali","total_returned"],["barang kembali","returned_item_name"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
   const categoryAliases=new Map([["nama kategori","name"],["kategori barang","name"],["kategori","name"],["nama","name"],["deskripsi","description"],["keterangan","description"],["kategori induk","parent_name"],["induk","parent_name"]]);
   const mappings=process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP?JSON.parse(process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP):{
     "LOGISTIK PRODUKSI":["Logistik Produksi"],
@@ -92,7 +99,8 @@ async function syncNow(){
     const rows=items.rows.filter(item=>matches.includes(item.category)).map(item=>({
       ...item,
       incoming_item_name:item.total_in>0?item.name:"",
-      outgoing_item_name:item.total_out>0?item.name:""
+      outgoing_item_name:item.total_out>0?item.name:"",
+      returned_item_name:item.total_returned>0?item.name:""
     }));
     await syncTab(tab,rows,itemAliases,["name"],"GOOGLE_SHEETS_ITEMS_TABS");
   }
