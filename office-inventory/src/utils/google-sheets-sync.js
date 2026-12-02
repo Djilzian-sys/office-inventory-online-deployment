@@ -3,6 +3,7 @@ const pool=require("../config/database");
 
 const spreadsheetId=process.env.GOOGLE_SHEETS_SPREADSHEET_ID||"1zIAUnSiX5f3L9F64kPa5q5GcXQqJ9UxzKM-M3EuZG7g";
 let cachedToken=null,tokenExpiresAt=0,syncRunning=false,syncPending=false,missingCredentialsWarned=false;
+let lastSyncAttempt=null,lastSyncSuccess=null,lastSyncError=null;
 
 function configured(){return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL&&process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY);}
 function base64url(value){return Buffer.from(value).toString("base64url");}
@@ -97,8 +98,10 @@ async function syncNow(){
   console.info(`Google Sheets tersinkron: ${tabs.join(", ")} (${items.rows.length} barang aktif)`);
 }
 async function runSync(){
-  if(syncRunning){syncPending=true;return;}
+  if(syncRunning){syncPending=true;return {ok:true,pending:true};}
   syncRunning=true;
+  lastSyncAttempt=new Date().toISOString();
+  let finalError=null;
   try{
     let attempt=0;
     while(true){
@@ -106,21 +109,29 @@ async function runSync(){
       try{
         await syncNow();
         attempt=0;
+        finalError=null;
+        lastSyncSuccess=new Date().toISOString();
+        lastSyncError=null;
         if(!syncPending)break;
       }catch(error){
         attempt++;
+        finalError=error.message;
         console.error(`Sinkronisasi Google Sheets gagal (percobaan ${attempt}/3):`,error.message);
         if(attempt>=3)break;
         await new Promise(resolve=>setTimeout(resolve,attempt*2000));
       }
     }
   }finally{syncRunning=false;}
+  if(finalError)lastSyncError=finalError;
+  return {ok:!finalError,error:finalError||null,pending:false};
 }
 async function scheduleSheetsSync(){
   if(!configured()){
     if(!missingCredentialsWarned){console.warn("Sinkronisasi Google Sheets nonaktif: atur GOOGLE_SERVICE_ACCOUNT_EMAIL dan GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY pada environment server");missingCredentialsWarned=true;}
-    return;
+    lastSyncError="Kredensial Google Sheets belum dikonfigurasi pada server";
+    return {ok:false,error:lastSyncError};
   }
-  await runSync();
+  return runSync();
 }
-module.exports={scheduleSheetsSync};
+function getSheetsSyncStatus(){return {configured:configured(),lastAttempt:lastSyncAttempt,lastSuccess:lastSyncSuccess,lastError:lastSyncError};}
+module.exports={scheduleSheetsSync,getSheetsSyncStatus};

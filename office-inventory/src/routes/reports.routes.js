@@ -4,7 +4,7 @@ const pool=require("../config/database");
 const {requireAuth}=require("../middleware/auth");
 const {allowRoles}=require("../middleware/roles");
 const {logActivity}=require("../utils/audit");
-const {scheduleSheetsSync}=require("../utils/google-sheets-sync");
+const {scheduleSheetsSync,getSheetsSyncStatus}=require("../utils/google-sheets-sync");
 router.use(requireAuth);
 router.get("/summary",async(req,res,next)=>{
   try{
@@ -16,6 +16,14 @@ router.get("/summary",async(req,res,next)=>{
     ]);
     res.json({items:items.rows[0],incoming:incoming.rows[0].total,outgoing:outgoing.rows[0].total,categories:categories.rows[0].total});
   }catch(e){next(e);}
+});
+router.get("/sheets-sync/status",allowRoles("super_admin","admin"),(req,res)=>res.json(getSheetsSyncStatus()));
+router.post("/sheets-sync",allowRoles("super_admin","admin"),async(req,res,next)=>{
+  try{
+    const result=await scheduleSheetsSync();
+    if(!result?.ok)return res.status(503).json({error:result?.error||"Sinkronisasi belum selesai",status:getSheetsSyncStatus()});
+    res.json({message:result.pending?"Sinkronisasi sedang berjalan":"Spreadsheet berhasil disinkronkan",status:getSheetsSyncStatus()});
+  }catch(error){next(error);}
 });
 router.get("/export/items.xlsx",async(req,res,next)=>{
   try{
