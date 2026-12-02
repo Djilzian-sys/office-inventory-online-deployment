@@ -1,0 +1,111 @@
+const crypto=require("crypto");
+const pool=require("../config/database");
+
+const spreadsheetId=process.env.GOOGLE_SHEETS_SPREADSHEET_ID||"1zIAUnSiX5f3L9F64kPa5q5GcXQqJ9UxzKM-M3EuZG7g";
+let cachedToken=null,tokenExpiresAt=0,syncTimer=null,syncRunning=false,syncPending=false;
+
+function configured(){return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL&&process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY);}
+function base64url(value){return Buffer.from(value).toString("base64url");}
+async function accessToken(){
+  if(cachedToken&&Date.now()<tokenExpiresAt-60000)return cachedToken;
+  const now=Math.floor(Date.now()/1000);
+  const header=base64url(JSON.stringify({alg:"RS256",typ:"JWT"}));
+  const payload=base64url(JSON.stringify({iss:process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,scope:"https://www.googleapis.com/auth/spreadsheets",aud:"https://oauth2.googleapis.com/token",iat:now,exp:now+3600}));
+  const unsigned=`${header}.${payload}`;
+  const key=process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY.replace(/\\n/g,"\n");
+  const signature=crypto.sign("RSA-SHA256",Buffer.from(unsigned),key).toString("base64url");
+  const response=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"urn:ietf:params:oauth:grant-type:jwt-bearer",assertion:`${unsigned}.${signature}`})});
+  const data=await response.json();
+  if(!response.ok)throw new Error(`Google OAuth gagal: ${data.error_description||data.error||response.status}`);
+  cachedToken=data.access_token;tokenExpiresAt=Date.now()+Number(data.expires_in||3600)*1000;
+  return cachedToken;
+}
+async function sheetsRequest(path,options={}){
+  const token=await accessToken();
+  const response=await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}${path}`,{...options,headers:{Authorization:`Bearer ${token}`,...(options.body?{"Content-Type":"application/json"}:{}),...(options.headers||{})}});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(`Google Sheets API gagal (${response.status}): ${data.error?.message||"periksa izin dan nama tab"}`);
+  return data;
+}
+function quoteTab(tab){return `'${String(tab).replace(/'/g,"''")}'`;}
+function columnName(index){let s="";for(let n=index+1;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
+function normalize(value){return String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase().replace(/\s+/g," ");}
+
+async function syncTab(tab,rows,aliases,requiredFields){
+  if(!tab)throw new Error("Nama tab Google Sheets belum dikonfigurasi");
+  const quoted=quoteTab(tab);
+  const result=await sheetsRequest(`/values/${encodeURIComponent(`${quoted}!A1:Z1`)}`);
+  const headers=result.values?.[0]||[];
+  if(!headers.length)throw new Error(`Tab ${tab}: header baris pertama tidak ditemukan`);
+  const columns=[];
+  headers.forEach((header,index)=>{
+    const normalized=normalize(header);
+    let field=aliases.get(normalized);
+    if(normalized==="jumlah"&&index>0){
+      const previous=normalize(headers[index-1]);
+      if(previous==="barang masuk")field="total_in";
+      else if(previous==="barang keluar")field="total_out";
+    }
+    if(field)columns.push({index,field});
+  });
+  const mapped=new Set(columns.map(c=>c.field));
+  const missing=requiredFields.filter(field=>!mapped.has(field));
+  if(missing.length)throw new Error(`Tab ${tab}: header kolom wajib tidak ditemukan (${missing.join(", ")})`);
+  const data=[];
+  const clear=[];
+  for(const {index,field} of columns){
+    const range=`${quoted}!${columnName(index)}2:${columnName(index)}10000`;
+    clear.push({range});
+    if(rows.length)data.push({range:`${quoted}!${columnName(index)}2`,majorDimension:"ROWS",values:rows.map(row=>[row[field]??""])});
+  }
+  if(clear.length)await sheetsRequest(`/values:batchClear`,{method:"POST",body:JSON.stringify({ranges:clear.map(x=>x.range)})});
+  if(data.length)await sheetsRequest(`/values:batchUpdate`,{method:"POST",body:JSON.stringify({valueInputOption:"RAW",data})});
+}
+async function syncNow(){
+  const [items,categories]=await Promise.all([
+    pool.query(`SELECT i.item_code,i.name,c.name AS category,i.quantity,i.damaged_quantity,i.condition,i.location,i.description,
+        COALESCE(t.total_in,0)::int AS total_in,COALESCE(t.total_out,0)::int AS total_out,
+        COALESCE(concat_ws(' / ',NULLIF(latest.recipient,''),NULLIF(latest.purpose,'')),'') AS recipient_purpose
+      FROM items i JOIN categories c ON c.id=i.category_id
+      LEFT JOIN (SELECT item_id,SUM(quantity) FILTER (WHERE type='IN') AS total_in,SUM(quantity) FILTER (WHERE type='OUT') AS total_out FROM transactions GROUP BY item_id) t ON t.item_id=i.id
+      LEFT JOIN (SELECT DISTINCT ON(item_id) item_id,recipient,purpose FROM transactions ORDER BY item_id,created_at DESC,id DESC) latest ON latest.item_id=i.id
+      WHERE i.is_active=true ORDER BY i.name`),
+    pool.query(`SELECT c.name,c.description,p.name AS parent_name FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.is_active=true ORDER BY c.name`)
+  ]);
+  const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
+  const categoryAliases=new Map([["nama kategori","name"],["kategori barang","name"],["kategori","name"],["nama","name"],["deskripsi","description"],["keterangan","description"],["kategori induk","parent_name"],["induk","parent_name"]]);
+  const mappings=process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP?JSON.parse(process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP):{
+    "LOGISTIK PRODUKSI":["Logistik Produksi"],
+    "LOGISTIK HOSPITALITY":["Logistik Hospitality","Hospitality"],
+    "BARANG STUDIO":["Logistik Studio","Barang Studio"]
+  };
+  const categoryNames=new Map(categories.rows.map(row=>[normalize(row.name),row.name]));
+  const tabs=(process.env.GOOGLE_SHEETS_ITEMS_TABS||"LOGISTIK PRODUKSI,LOGISTIK HOSPITALITY,BARANG STUDIO").split(",").map(tab=>tab.trim()).filter(Boolean);
+  for(const tab of tabs){
+    const requested=mappings[tab];
+    const names=(Array.isArray(requested)?requested:[requested||tab]).map(normalize);
+    const matches=[...categoryNames.entries()].filter(([normalized])=>names.includes(normalized)).map(([,name])=>name);
+    if(!matches.length)throw new Error(`Tab ${tab}: kategori terkait tidak ditemukan; atur GOOGLE_SHEETS_TAB_CATEGORY_MAP`);
+    const rows=items.rows.filter(item=>matches.includes(item.category));
+    await syncTab(tab,rows,itemAliases,["name"]);
+  }
+  if(process.env.GOOGLE_SHEETS_CATEGORIES_TAB)await syncTab(process.env.GOOGLE_SHEETS_CATEGORIES_TAB,categories.rows,categoryAliases,["name"]);
+}
+async function runSync(){
+  if(syncRunning){syncPending=true;return;}
+  syncRunning=true;
+  try{
+    let attempt=0;
+    do{
+      syncPending=false;
+      try{await syncNow();attempt=0;}
+      catch(error){attempt++;console.error(`Sinkronisasi Google Sheets gagal (percobaan ${attempt}):`,error.message);if(attempt<3)await new Promise(resolve=>setTimeout(resolve,attempt*2000));}
+    }while(syncPending&&attempt<3);
+  }finally{syncRunning=false;}
+}
+function scheduleSheetsSync(){
+  if(!configured())return;
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(()=>{runSync().catch(error=>console.error("Sinkronisasi Google Sheets gagal:",error.message));},500);
+}
+module.exports={scheduleSheetsSync};
