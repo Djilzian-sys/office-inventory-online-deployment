@@ -31,6 +31,8 @@ async function sheetsRequest(path,options={}){
 function quoteTab(tab){return `'${String(tab).replace(/'/g,"''")}'`;}
 function columnName(index){let s="";for(let n=index+1;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
 function normalize(value){return String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase().replace(/\s+/g," ");}
+function summaryCode(categoryId,name){let hash=2166136261;for(const char of `${categoryId}:${name}`){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619);}return `GRP-${String(categoryId).slice(-3)}-${(hash>>>0).toString(36).toUpperCase()}`;}
+function groupSummaryRows(rows){const groups=new Map();for(const item of rows){const name=String(item.name||"").trim().replace(/\s+/g," "),key=name.toLowerCase();let group=groups.get(key);if(!group){group={...item,name,item_count:0,quantity:0,damaged_quantity:0};groups.set(key,group);}group.item_count++;group.quantity+=Number(item.quantity)||0;group.damaged_quantity+=Number(item.damaged_quantity)||0;}return [...groups.values()].map(group=>({...group,item_code:group.item_count>1?summaryCode(group.category_id,group.name):group.item_code,stock_final:Math.max(group.quantity-group.damaged_quantity,0),note:group.damaged_quantity?`RUSAK ${group.damaged_quantity}`:""})).sort((a,b)=>a.name.localeCompare(b.name,"id"));}
 
 async function syncTab(tab,rows,aliases,requiredFields,tabVariable){
   tab=String(tab||"").trim();
@@ -72,7 +74,7 @@ async function syncTab(tab,rows,aliases,requiredFields,tabVariable){
 }
 async function syncNow(){
   const [items,categories]=await Promise.all([
-    pool.query(`SELECT i.item_code,i.name,c.name AS category,i.quantity,i.damaged_quantity,i.condition,i.location,i.description,
+    pool.query(`SELECT i.item_code,i.name,i.category_id,c.name AS category,i.quantity,i.damaged_quantity,i.condition,i.location,i.description,
         COALESCE(t.total_in,0)::int AS total_in,COALESCE(t.total_out,0)::int AS total_out,COALESCE(t.total_returned,0)::int AS total_returned,
         COALESCE(concat_ws(' / ',NULLIF(latest.recipient,''),NULLIF(latest.purpose,'')),'') AS recipient_purpose
       FROM items i JOIN categories c ON c.id=i.category_id
@@ -108,11 +110,7 @@ async function syncNow(){
     const summaryTab=normalizedTab==="logistik produksi"?(process.env.GOOGLE_SHEETS_PRODUCTION_SUMMARY_TAB||"DATA BARANG PRODUKSI"):
       normalizedTab==="logistik hospitality"?(process.env.GOOGLE_SHEETS_HOSPITALITY_SUMMARY_TAB||"DATA BARANG HOSPITALITY"):null;
     if(summaryTab){
-      const summaryRows=rows.map(item=>({
-        ...item,
-        stock_final:Math.max(Number(item.quantity)-Number(item.damaged_quantity||0),0),
-        note:Number(item.damaged_quantity)>0?`RUSAK ${item.damaged_quantity}`:""
-      }));
+      const summaryRows=groupSummaryRows(rows);
       await syncTab(summaryTab,summaryRows,summaryAliases,["item_code","name","quantity","damaged_quantity","stock_final"],"GOOGLE_SHEETS_PRODUCTION_SUMMARY_TAB atau GOOGLE_SHEETS_HOSPITALITY_SUMMARY_TAB");
     }
   }

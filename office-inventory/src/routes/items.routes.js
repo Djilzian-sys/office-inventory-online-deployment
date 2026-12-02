@@ -69,6 +69,25 @@ router.patch("/:id", allowRoles("super_admin","admin"), async (req,res,next) => 
   } catch(e){await client.query("ROLLBACK");next(e);}
   finally{client.release();}
 });
+router.delete("/aggregate", allowRoles("super_admin","admin"), async (req,res,next) => {
+  const client=await pool.connect();
+  try {
+    const categoryId=Number(req.body.category_id);
+    const name=String(req.body.name||"").trim().replace(/\s+/g," ");
+    if(!Number.isInteger(categoryId)||categoryId<1||!name)return res.status(400).json({error:"Kategori dan nama barang wajib diisi"});
+    await client.query("BEGIN");
+    const result=await client.query(
+      `UPDATE items SET is_active=false,updated_at=NOW()
+       WHERE category_id=$1 AND is_active=true AND lower(regexp_replace(trim(name),'\\s+',' ','g'))=lower($2)
+       RETURNING id`,[categoryId,name]);
+    if(!result.rowCount){await client.query("ROLLBACK");return res.status(404).json({error:"Barang tidak ditemukan"});}
+    await logActivity(client,req.session.user.id,"items.aggregate_deactivated",{category_id:categoryId,name,count:result.rowCount,item_ids:result.rows.map(row=>row.id)});
+    await client.query("COMMIT");
+    await scheduleSheetsSync();
+    res.json({message:`${result.rowCount} barang dinonaktifkan`,deleted:result.rowCount});
+  } catch(e){await client.query("ROLLBACK");next(e);}
+  finally{client.release();}
+});
 router.delete("/:id", allowRoles("super_admin","admin"), async (req,res,next) => {
   try {
     const r=await pool.query("UPDATE items SET is_active=false WHERE id=$1 RETURNING id",[req.params.id]);
