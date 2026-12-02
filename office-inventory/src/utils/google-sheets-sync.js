@@ -82,6 +82,7 @@ async function syncNow(){
     pool.query(`SELECT c.name,c.description,p.name AS parent_name FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.is_active=true ORDER BY c.name`)
   ]);
   const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["barang masuk","incoming_item_name"],["jumlah barang masuk","total_in"],["barang keluar","outgoing_item_name"],["jumlah barang keluar","total_out"],["jumlah barang kembali","total_returned"],["barang kembali","returned_item_name"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
+  const summaryAliases=new Map([["kode","item_code"],["kode barang","item_code"],["nama barang","name"],["stok awal","quantity"],["jumlah rusak","damaged_quantity"],["stok akhir","stock_final"],["note","note"],["catatan","note"]]);
   const categoryAliases=new Map([["nama kategori","name"],["kategori barang","name"],["kategori","name"],["nama","name"],["deskripsi","description"],["keterangan","description"],["kategori induk","parent_name"],["induk","parent_name"]]);
   const mappings=process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP?JSON.parse(process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP):{
     "LOGISTIK PRODUKSI":["Logistik Produksi"],
@@ -103,6 +104,17 @@ async function syncNow(){
       returned_item_name:item.total_returned>0?item.name:""
     }));
     await syncTab(tab,rows,itemAliases,["name"],"GOOGLE_SHEETS_ITEMS_TABS");
+    const normalizedTab=normalize(tab);
+    const summaryTab=normalizedTab==="logistik produksi"?(process.env.GOOGLE_SHEETS_PRODUCTION_SUMMARY_TAB||"DATA BARANG PRODUKSI"):
+      normalizedTab==="logistik hospitality"?(process.env.GOOGLE_SHEETS_HOSPITALITY_SUMMARY_TAB||"DATA BARANG HOSPITALITY"):null;
+    if(summaryTab){
+      const summaryRows=rows.map(item=>({
+        ...item,
+        stock_final:Math.max(Number(item.quantity)-Number(item.damaged_quantity||0),0),
+        note:Number(item.damaged_quantity)>0?`RUSAK ${item.damaged_quantity}`:""
+      }));
+      await syncTab(summaryTab,summaryRows,summaryAliases,["item_code","name","quantity","damaged_quantity","stock_final"],"GOOGLE_SHEETS_PRODUCTION_SUMMARY_TAB atau GOOGLE_SHEETS_HOSPITALITY_SUMMARY_TAB");
+    }
   }
   const categoriesTab=(process.env.GOOGLE_SHEETS_CATEGORIES_TAB||"").trim();
   if(categoriesTab)await syncTab(categoriesTab,categories.rows,categoryAliases,["name"],"GOOGLE_SHEETS_CATEGORIES_TAB");
