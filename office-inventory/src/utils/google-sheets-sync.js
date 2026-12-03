@@ -81,7 +81,7 @@ async function syncTab(tab,rows,aliases,requiredFields,tabVariable){
 }
 async function syncNow(){
   const [items,categories]=await Promise.all([
-    pool.query(`SELECT i.item_code,i.name,i.category_id,c.name AS category,i.quantity,i.damaged_quantity,i.condition,i.location,i.description,
+    pool.query(`SELECT i.item_code,i.name,i.category_id,c.name AS category,i.quantity,i.damaged_quantity,GREATEST(i.quantity-i.damaged_quantity,0)::int AS stock_final,i.condition,i.location,i.description,
         COALESCE(t.total_in,0)::int AS total_in,COALESCE(t.total_out,0)::int AS total_out,COALESCE(t.total_returned,0)::int AS total_returned,
         COALESCE(concat_ws(' / ',NULLIF(latest.recipient,''),NULLIF(latest.purpose,'')),'') AS recipient_purpose
       FROM items i JOIN categories c ON c.id=i.category_id
@@ -90,7 +90,7 @@ async function syncNow(){
       WHERE i.is_active=true ORDER BY i.name`),
     pool.query(`SELECT c.name,c.description,p.name AS parent_name FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.is_active=true ORDER BY c.name`)
   ]);
-  const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["barang masuk","incoming_item_name"],["jumlah barang masuk","total_in"],["barang keluar","outgoing_item_name"],["jumlah barang keluar","total_out"],["jumlah barang kembali","total_returned"],["barang kembali","returned_item_name"],["qty","quantity"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
+  const itemAliases=new Map([["kode barang","item_code"],["kode","item_code"],["nama barang","name"],["nama","name"],["kategori","category"],["kategori barang","category"],["barang masuk","incoming_item_name"],["jumlah barang masuk","total_in"],["barang keluar","outgoing_item_name"],["jumlah barang keluar","total_out"],["jumlah barang kembali","total_returned"],["barang kembali","returned_item_name"],["qty","stock_final"],["jumlah barang","quantity"],["stok","quantity"],["jumlah stok","quantity"],["jumlah rusak","damaged_quantity"],["barang rusak","damaged_quantity"],["kondisi","condition"],["lokasi","location"],["keterangan","description"],["deskripsi","description"],["penerima/keperluan","recipient_purpose"],["penerima / keperluan","recipient_purpose"]]);
   const summaryAliases=new Map([["kode","item_code"],["kode barang","item_code"],["nama barang","name"],["qty","stock_final"],["stok awal","quantity"],["jumlah rusak","damaged_quantity"],["stok akhir","stock_final"],["note","note"],["catatan","note"]]);
   const categoryAliases=new Map([["nama kategori","name"],["kategori barang","name"],["kategori","name"],["nama","name"],["deskripsi","description"],["keterangan","description"],["kategori induk","parent_name"],["induk","parent_name"]]);
   const mappings=process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP?JSON.parse(process.env.GOOGLE_SHEETS_TAB_CATEGORY_MAP):{
