@@ -17,9 +17,9 @@ async function loadDashboardCategorySummaries(){
   const production=findCategory(name=>name.toLowerCase().includes("produksi"));
   const hospitality=findCategory(name=>name.toLowerCase().includes("hospitality"));
   const load=async(category,tbodyId,target)=>{
-    if(!category){target.length=0;$(tbodyId).innerHTML='<tr><td colspan="7" class="muted">Kategori belum tersedia di aplikasi.</td></tr>';return;}
+    if(!category){target.length=0;$(tbodyId).innerHTML='<tr><td colspan="6" class="muted">Kategori belum tersedia di aplikasi.</td></tr>';return;}
     const rows=await api(`/api/items?category_id=${encodeURIComponent(category.id)}`),groups=groupSummaryItems(rows);target.splice(0,target.length,...groups);
-    $(tbodyId).innerHTML=groups.map(group=>`<tr><td>${esc(group.item_code)}</td><td>${esc(group.name)}</td><td><b>${group.quantity}</b></td><td>${group.damaged_quantity}</td><td><b>${group.stock_final}</b></td><td>${group.note||"-"}</td><td>${canManage()?`<div class="category-actions"><button class="secondary" data-summary-edit="${esc(group.item_code)}">Edit</button><button class="danger-button" data-summary-delete="${esc(group.item_code)}">Hapus</button></div>`:"-"}</td></tr>`).join("")||'<tr><td colspan="7" class="muted">Belum ada barang pada kategori ini.</td></tr>';
+    $(tbodyId).innerHTML=groups.map(group=>`<tr><td>${esc(group.item_code)}</td><td>${esc(group.name)}</td><td><b>${group.quantity}</b></td><td><b>${group.stock_final}</b></td><td>${group.note||"-"}</td><td>${canManage()?`<div class="category-actions"><button class="secondary" data-summary-edit="${esc(group.item_code)}">Edit</button><button class="danger-button" data-summary-delete="${esc(group.item_code)}">Hapus</button></div>`:"-"}</td></tr>`).join("")||'<tr><td colspan="6" class="muted">Belum ada barang pada kategori ini.</td></tr>';
   };
   await Promise.all([load(production,"#productionSummaryRows",productionSummaryItems),load(hospitality,"#hospitalitySummaryRows",hospitalitySummaryItems)]);
 }
